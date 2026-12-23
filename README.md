@@ -1,6 +1,6 @@
 # UsageWidget
 
-Codex와 Claude의 **구독 사용량 한도**를 한눈에 보는 macOS 메뉴 막대 앱 + 데스크톱 위젯입니다.
+Codex, Claude, Gemini의 **구독 사용량 한도**를 한눈에 보는 macOS 메뉴 막대 앱 + 데스크톱 위젯입니다.
 
 - 세션(5시간)·주간 한도의 사용률과 남은 비율, 초기화 시각
 - 마지막 갱신 시각과 데이터 상태(정상 / 오래됨 / 오류 / 조회 불가) 구분 표시
@@ -15,9 +15,10 @@ Codex와 Claude의 **구독 사용량 한도**를 한눈에 보는 macOS 메뉴 
 - Xcode Command Line Tools (`xcode-select --install`)
 - 로그인된 [Codex CLI](https://github.com/openai/codex) — Codex 한도용
 - 로그인된 [Claude Code](https://code.claude.com/docs) — Claude 한도용
+- 로그인된 Google Antigravity CLI(`agy`) — Gemini 한도용
 - `jq`, `curl` (macOS 기본 포함) — Claude 연동 스크립트용
 
-둘 중 하나만 있어도 됩니다. 없는 쪽은 "조회 불가"로 표시됩니다.
+일부만 있어도 됩니다. 없는 쪽은 "조회 불가"로 표시됩니다.
 
 ## 빠른 시작
 
@@ -26,7 +27,7 @@ Codex와 Claude의 **구독 사용량 한도**를 한눈에 보는 macOS 메뉴 
 open build/UsageWidget.app      # 메뉴 막대에 게이지 아이콘이 나타남
 ```
 
-메뉴 막대 아이콘을 누르면 패널이 열립니다. Codex 값은 바로 표시됩니다.
+메뉴 막대 아이콘을 누르면 패널이 열립니다. Codex와 Gemini 값은 바로 표시됩니다.
 Claude 값을 보려면 아래 [Claude 연동](#claude-연동-선택)을 한 번 설정해야 합니다.
 
 ### 위젯 추가
@@ -35,7 +36,7 @@ Claude 값을 보려면 아래 [Claude 연동](#claude-연동-선택)을 한 번
 2. 바탕화면 빈 곳 우클릭 → **위젯 편집**
 3. **Usage Widget**을 검색해 소형 또는 중형을 끌어다 놓습니다.
 
-중형은 두 서비스를 나란히, 초기화 시각까지 보여 줍니다. 소형은 남은 비율만 보여 줍니다.
+중형은 세 서비스를 나란히, 초기화 시각까지 보여 줍니다. 소형은 서비스별 남은 비율만 한 줄씩 보여 줍니다.
 
 ### Claude 연동 (선택)
 
@@ -56,7 +57,7 @@ Claude Code는 구독 한도를 대화형 세션의 [status line](https://code.c
 이후 Claude Code 세션이 응답을 받을 때마다 스크립트가 실행되어:
 
 - `rate_limits`만 골라 이 Mac의 메뉴 막대 앱(`127.0.0.1:47613`)으로 전달하고
-- Claude Code 하단 상태 줄에 `5h 13% · 7d 2%` 형태로 사용률을 출력합니다. (5h = 5시간 세션 한도, 7d = 주간 한도)
+- Claude Code 하단 상태 줄에 `모델명 · 5h 13% · 7d 2%` 형태로 현재 모델과 사용률을 출력합니다. (5h = 5시간 세션 한도, 7d = 주간 한도)
 
 이미 다른 status line을 쓰고 있다면 덮어쓰게 되므로, 기존 스크립트 안에서 이 스크립트의 전달 부분만 호출하도록 합치세요.
 
@@ -65,11 +66,15 @@ Claude Code는 구독 한도를 대화형 세션의 [status line](https://code.c
 | 서비스 | 방법 | 갱신 |
 |---|---|---|
 | Codex | `codex app-server`의 JSON-RPC `account/rateLimits/read` | 앱이 60초마다 조회 |
+| Gemini | Antigravity CLI의 `agy usage --json` 중 Gemini 모델 한도 | 앱이 60초마다 조회 |
 | Claude 한도 | Claude Code status line 입력의 `rate_limits` | Claude Code 세션이 응답을 받을 때 |
 | Claude 로그인·플랜 | `claude auth status` | 앱이 60초마다 조회 |
 
 인증은 각 CLI가 스스로 처리합니다. 이 앱은 CLI를 실행해 결과만 읽습니다.
 Codex에는 읽기 전용 요청 하나만 보내며, 이는 테스트로 고정되어 있습니다.
+
+Gemini 값은 `agy`가 로그인한 Antigravity 계정의 Gemini 모델 한도입니다. Gemini API 과금이나 Gemini 앱의 한도가 아닙니다.
+Antigravity가 함께 알려 주는 타사 모델(Claude·GPT) 한도는 표시하지 않습니다.
 
 ## 표시 상태
 
@@ -90,8 +95,10 @@ Codex에는 읽기 전용 요청 하나만 보내며, 이는 테스트로 고정
 
 ## 갱신 주기
 
-- **메뉴 막대 패널**: Codex는 60초마다, Claude는 status line이 실행될 때 즉시 반영됩니다. 새로 고침 버튼으로 바로 조회할 수 있습니다.
-- **데스크톱 위젯**: 실시간이 아닙니다. 값이 바뀌면 앱이 갱신을 요청하지만, 실제로 다시 그리는 시점은 macOS가 정합니다. 타임라인은 15분 단위로 새로 받습니다.
+- **메뉴 막대 패널**: Codex와 Gemini는 60초마다, Claude는 status line이 실행될 때 즉시 반영됩니다. 새로 고침 버튼으로 바로 조회할 수 있습니다.
+- **데스크톱 위젯**: 실시간이 아닙니다. 값이 바뀌면 앱이 갱신을 요청하지만, 실제로 다시 그리는 시점은 macOS가 정합니다.
+  연달아 보낸 요청은 처리되지 않는 것이 관찰되어, 요청은 2분 간격으로 띄워 보냅니다. 변경이 없어도 타임라인은 15분 단위로 새로 받습니다.
+- 패널 아래의 **위젯이 마지막으로 값을 가져간 시각**으로 위젯이 실제로 언제 갱신됐는지 확인할 수 있습니다.
 
 ## 구조
 
@@ -110,6 +117,7 @@ scripts/
 
 ```
 codex app-server ──(60초마다)──┐
+agy usage --json ──────────────┤
 claude auth status ────────────┤
                                ▼
 Claude Code ─ statusline ─▶ 메뉴 막대 앱 ─▶ 127.0.0.1:47613 ─▶ 위젯
@@ -130,7 +138,7 @@ swift build                 # 전체 빌드
 
 `swift test`는 Xcode 없이는 테스트를 실행하지 않고 끝나므로, 테스트는 일반 실행 파일로 작성했습니다.
 
-CLI 위치를 직접 지정하려면 `USAGEWIDGET_CODEX_PATH`, `USAGEWIDGET_CLAUDE_PATH` 환경 변수를 씁니다.
+CLI 위치를 직접 지정하려면 `USAGEWIDGET_CODEX_PATH`, `USAGEWIDGET_CLAUDE_PATH`, `USAGEWIDGET_AGY_PATH` 환경 변수를 씁니다.
 기본으로는 `PATH`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`을 찾습니다.
 
 ## 보안·개인정보
@@ -147,6 +155,10 @@ CLI 위치를 직접 지정하려면 `USAGEWIDGET_CODEX_PATH`, `USAGEWIDGET_CLAU
 - `codex app-server`는 Codex CLI가 experimental로 표시한 인터페이스라 버전에 따라 바뀔 수 있습니다.
 - Claude 값은 Claude Code 대화형 세션이 응답을 받을 때만 들어옵니다. 세션이 없으면 10분 뒤 "오래됨"이 되고,
   앱을 재시작하면 다음 수신 전까지 "조회 불가"입니다.
+- Claude Code 세션이 여러 개면 각 세션이 자기가 마지막으로 응답받은 때의 값을 보냅니다. 앱은 한도 창별로 더 오래된 값
+  (초기화 시각이 이르거나, 같은 창에서 사용률이 낮은 값)을 받지 않습니다.
+- 앱 재시작 직후 위젯은 직전에 받은 Claude 값을 원래 수신 시각 그대로 유지합니다. 메뉴 막대 패널은 다음 수신까지 "조회 불가"입니다.
+- Claude Code가 status line에 넘기는 한도는 5시간·7일 두 가지뿐입니다. 모델별 한도(예: 특정 모델 전용 주간 상한)는 표시할 수 없습니다.
 - 다른 기기나 claude.ai에서 쓴 Claude 사용량은 이 Mac의 세션이 다음 응답을 받을 때 반영됩니다.
 - Claude Code 문서는 `rate_limits`가 구독 플랜에서, 세션의 첫 응답 이후에만 나타난다고 설명합니다.
 - 위젯은 메뉴 막대 앱이 실행 중일 때만 새 값을 받습니다.
@@ -158,6 +170,7 @@ CLI 위치를 직접 지정하려면 `USAGEWIDGET_CODEX_PATH`, `USAGEWIDGET_CLAU
 |---|---|
 | Codex가 "조회 불가" | `codex login status`로 로그인 확인. CLI 위치가 특이하면 `USAGEWIDGET_CODEX_PATH` 지정 |
 | Codex가 "오류" | `swift run usage-probe`로 메시지 확인. 네트워크나 Codex 서비스 상태 문제일 수 있음 |
+| Gemini가 "조회 불가"·"오류" | `agy usage`를 터미널에서 직접 실행해 로그인 상태와 출력 확인 |
 | Claude가 계속 "조회 불가" | `statusLine` 경로가 맞는지, 스크립트에 실행 권한이 있는지, Claude Code 세션에서 응답을 한 번 받았는지 확인 |
 | 위젯이 목록에 없음 | 앱을 한 번 실행했는지 확인. `pluginkit -m -p com.apple.widgetkit-extension \| grep usagewidget` |
 | 위젯이 "미실행"으로 표시 | 메뉴 막대 앱을 실행. `curl http://127.0.0.1:47613/snapshot.json`으로 응답 확인 |

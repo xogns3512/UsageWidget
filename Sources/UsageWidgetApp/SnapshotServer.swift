@@ -9,6 +9,10 @@ final class SnapshotServer: @unchecked Sendable {
     private var listener: NWListener?
     private var body = Data("{}".utf8)
     private(set) var startError: String?
+    private var widgetFetchedAt: Date?
+
+    /// Last time the widget extension itself (not any other local client) read the snapshot.
+    var lastWidgetFetch: Date? { queue.sync { widgetFetchedAt } }
 
     func start() {
         do {
@@ -62,7 +66,11 @@ final class SnapshotServer: @unchecked Sendable {
                 if body.count < length && !isComplete { return self.read(connection, buffer: buffer) }
                 self.onBridgePost?(Data(body.prefix(length)))
                 self.respond(connection, status: "204 No Content", body: Data())
+            } else if requestLine.hasPrefix("GET /widget-status") {
+                let at = self.widgetFetchedAt.map { String($0.timeIntervalSince1970) } ?? "null"
+                self.respond(connection, status: "200 OK", body: Data("{\"lastWidgetFetch\":\(at)}".utf8))
             } else if requestLine.hasPrefix("GET ") {
+                if head.contains("UsageWidgetExtension") { self.widgetFetchedAt = Date() }
                 self.respond(connection, status: "200 OK", body: self.body)
             } else {
                 self.respond(connection, status: "405 Method Not Allowed", body: Data())

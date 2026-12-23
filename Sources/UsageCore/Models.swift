@@ -1,12 +1,13 @@
 import Foundation
 
 public enum ProviderID: String, Codable, Sendable, CaseIterable {
-    case codex, claude
+    case codex, claude, gemini
 
     public var displayName: String {
         switch self {
         case .codex: return "Codex"
         case .claude: return "Claude"
+        case .gemini: return "Gemini"
         }
     }
 }

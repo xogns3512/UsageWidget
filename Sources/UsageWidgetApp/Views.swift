@@ -47,6 +47,14 @@ struct PanelView: View {
                 Label("위젯용 로컬 포트를 열지 못했습니다: \(error)", systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
             }
+            Group {
+                if let fetched = model.server.lastWidgetFetch {
+                    Text("위젯이 마지막으로 값을 가져간 시각 \(Display.clock(fetched)) (\(Display.age(since: fetched, now: model.now)))")
+                } else {
+                    Text("앱 시작 후 위젯이 아직 값을 가져가지 않았습니다")
+                }
+            }
+            .font(.caption2).foregroundStyle(.secondary)
             Divider()
             Text("구독 플랜의 사용 한도입니다. API 과금·크레딧 잔액과는 별개입니다. 메뉴 막대는 약 \(Int(SharedConfig.pollInterval))초마다 조회하고, 데스크톱 위젯은 macOS가 허용하는 시점에만 갱신됩니다.")
                 .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

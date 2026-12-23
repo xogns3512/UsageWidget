@@ -121,6 +121,77 @@ func bridgeStateAndSnapshot() {
     expect(ClaudeBridgeState.receiving(json("junk"), previous: withData, now: t0) == nil)
 }
 
+func staleSessionPostsDoNotOverwriteNewerValues() {
+    func post(_ body: String, _ prev: ClaudeBridgeState?, _ at: TimeInterval) -> ClaudeBridgeState? {
+        ClaudeBridgeState.receiving(json(body), previous: prev, now: t0.addingTimeInterval(at))
+    }
+    let busy = post(#"{"rate_limits":{"five_hour":{"used_percentage":12,"resets_at":1800010000},"seven_day":{"used_percentage":14,"resets_at":1800500000}}}"#, nil, 0)
+    // An idle session repeats older numbers: lower weekly usage, and no 5-hour window at all.
+    let idle = post(#"{"rate_limits":{"seven_day":{"used_percentage":11,"resets_at":1800500000}}}"#, busy, 600)
+    expect(idle?.windows == busy?.windows)
+    expect(idle?.dataAt == t0)
+    expect(idle?.lastContact == t0.addingTimeInterval(600))
+    // Same window, higher usage: accepted.
+    let more = post(#"{"rate_limits":{"five_hour":{"used_percentage":15,"resets_at":1800010000}}}"#, idle, 700)
+    expect(more?.windows.map(\.usedPercent) == [15, 14] && more?.dataAt == t0.addingTimeInterval(700))
+    // Equal values confirm freshness.
+    let same = post(#"{"rate_limits":{"five_hour":{"used_percentage":15,"resets_at":1800010030}}}"#, more, 800)
+    expect(same?.dataAt == t0.addingTimeInterval(800))
+    // A later reset time is a new window, even though usage dropped.
+    let rolled = post(#"{"rate_limits":{"five_hour":{"used_percentage":1,"resets_at":1800028000}}}"#, same, 900)
+    expect(rolled?.windows.first?.usedPercent == 1 && rolled?.dataAt == t0.addingTimeInterval(900))
+    // ...and a leftover post from the previous window is ignored.
+    let leftover = post(#"{"rate_limits":{"five_hour":{"used_percentage":99,"resets_at":1800010000}}}"#, rolled, 950)
+    expect(leftover?.windows.first?.usedPercent == 1 && leftover?.dataAt == t0.addingTimeInterval(900))
+}
+
+func readerKeepsClaudeValuesAcrossAppRestart() {
+    let w = LimitWindow(kind: .weekly, usedPercent: 15, windowMinutes: 10080, resetsAt: nil)
+    let loggedIn = FetchResult.unavailable(reason: ClaudeProvider.noInterface, plan: "team")
+    let withData = ClaudeProvider.snapshot(auth: loggedIn, bridge: ClaudeBridgeState(lastContact: t0, windows: [w], dataAt: t0), now: t0)
+    let earlier = UsageSnapshot(generatedAt: t0, providers: [withData])
+    let later = t0.addingTimeInterval(3600)
+
+    let afterRestart = UsageSnapshot(generatedAt: later, providers: [ClaudeProvider.snapshot(auth: loggedIn, bridge: nil, now: later)])
+    let kept = afterRestart.keepingEarlierClaudeValues(from: earlier).provider(.claude)
+    expect(kept?.windows == [w] && kept?.fetchedAt == t0)
+    expect(kept.map { Display.state(of: $0, now: later) } == .stale)
+
+    // Logged out is a real state change: earlier values are not carried over.
+    let loggedOut = UsageSnapshot(generatedAt: later, providers: [
+        ClaudeProvider.snapshot(auth: .unavailable(reason: "Claude에 로그인되어 있지 않습니다", plan: nil), bridge: nil, now: later)])
+    expect(loggedOut.keepingEarlierClaudeValues(from: earlier) == loggedOut)
+    expect(afterRestart.keepingEarlierClaudeValues(from: nil) == afterRestart)
+    expect(afterRestart.keepingEarlierClaudeValues(from: afterRestart) == afterRestart)
+    expect(earlier.keepingEarlierClaudeValues(from: afterRestart) == earlier)
+}
+
+func geminiUsageParsing() {
+    let ok = json(#"""
+    {"status":"SUCCESS","response":"text","command":{"name":"usage","data":{"groups":[
+      {"name":"Gemini Models","buckets":[
+        {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.75,"reset_time":"2027-01-15T08:00:00Z"},
+        {"id":"gemini-5h","window":"5h","remaining_fraction":0.9987,"reset_time":"2027-01-15T10:00:00Z"}]},
+      {"name":"Other models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0.1}]}]}}}
+    """#)
+    guard case let .success(plan, windows, reached) = GeminiProvider.parseUsage(ok) else { fail("expected success"); return }
+    expect(plan == nil && !reached)
+    // Only gemini-* buckets, session first; the other group's 90% used must not leak in.
+    expect(windows.map(\.kind) == [.session, .weekly])
+    expect(windows.map(\.usedPercent) == [0.1, 25])
+    expect(windows[1].resetsAt == ISO8601DateFormatter().date(from: "2027-01-15T08:00:00Z"))
+
+    let exhausted = json(#"{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0}]}]}}}"#)
+    if case let .success(_, w, reached) = GeminiProvider.parseUsage(exhausted) {
+        expect(reached && w[0].usedPercent == 100 && w[0].resetsAt == nil)
+    } else { fail("expected exhausted success") }
+
+    if case .failure = GeminiProvider.parseUsage(json(#"{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[{"id":"3p-5h","window":"5h","remaining_fraction":1}]}]}}}"#)) {} else { fail("no gemini buckets") }
+    if case .failure = GeminiProvider.parseUsage(json(#"{"status":"ERROR","response":"quota service unavailable"}"#)) {} else { fail("error status") }
+    if case .unavailable = GeminiProvider.parseUsage(json(#"{"status":"ERROR","response":"Please sign in first"}"#)) {} else { fail("login needed") }
+    if case .failure = GeminiProvider.parseUsage(json("Gemini Models\tWeekly")) {} else { fail("plain text") }
+}
+
 func windowClassification() {
     expect(LimitWindow.classify(minutes: 300) == .session)
     expect(LimitWindow.classify(minutes: 10080) == .weekly)
@@ -208,6 +279,9 @@ struct SelfTest {
             ("authStatusAloneNeverYieldsLimits", authStatusAloneNeverYieldsLimits),
             ("statuslineBridgeParsing", statuslineBridgeParsing),
             ("bridgeStateAndSnapshot", bridgeStateAndSnapshot),
+            ("staleSessionPostsDoNotOverwriteNewerValues", staleSessionPostsDoNotOverwriteNewerValues),
+            ("readerKeepsClaudeValuesAcrossAppRestart", readerKeepsClaudeValuesAcrossAppRestart),
+            ("geminiUsageParsing", geminiUsageParsing),
             ("windowClassification", windowClassification),
             ("reducerKeepsLastGoodValuesOnFailure", reducerKeepsLastGoodValuesOnFailure),
             ("displayStates", displayStates),

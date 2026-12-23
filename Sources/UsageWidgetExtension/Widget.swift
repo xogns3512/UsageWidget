@@ -13,7 +13,7 @@ struct UsageLimitsWidget: Widget {
             UsageWidgetView(entry: entry).containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("구독 사용량 한도")
-        .description("Codex·Claude 구독 한도와 초기화 시각. 갱신 시점은 macOS가 정합니다.")
+        .description("Codex·Claude·Gemini 구독 한도와 초기화 시각. 갱신 시점은 macOS가 정합니다.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
@@ -59,12 +59,15 @@ struct UsageTimelineProvider: TimelineProvider {
         request.timeoutInterval = 4
         URLSession.shared.dataTask(with: request) { data, _, _ in
             let now = Date()
-            if let data, let snapshot = try? UsageSnapshot.decoder().decode(UsageSnapshot.self, from: data) {
-                UserDefaults.standard.set(data, forKey: Self.cacheKey)
+            let cached = UserDefaults.standard.data(forKey: Self.cacheKey)
+                .flatMap { try? UsageSnapshot.decoder().decode(UsageSnapshot.self, from: $0) }
+            if let data, let fresh = try? UsageSnapshot.decoder().decode(UsageSnapshot.self, from: data) {
+                let snapshot = fresh.keepingEarlierClaudeValues(from: cached)
+                if let merged = try? UsageSnapshot.encoder().encode(snapshot) {
+                    UserDefaults.standard.set(merged, forKey: Self.cacheKey)
+                }
                 completion(UsageEntry(date: now, snapshot: snapshot, appReachable: true))
             } else {
-                let cached = UserDefaults.standard.data(forKey: Self.cacheKey)
-                    .flatMap { try? UsageSnapshot.decoder().decode(UsageSnapshot.self, from: $0) }
                 completion(UsageEntry(date: now, snapshot: cached, appReachable: false))
             }
         }.resume()
@@ -76,9 +79,9 @@ struct UsageWidgetView: View {
     let entry: UsageEntry
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: family == .systemMedium ? 6 : 4) {
             if family == .systemMedium {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: 8) {
                     ForEach(ProviderID.allCases, id: \.self) { id in
                         ProviderColumn(id: id, provider: entry.snapshot?.provider(id), entry: entry, compact: false)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -127,16 +130,17 @@ struct ProviderColumn: View {
             if let provider, let state {
                 switch state {
                 case .unavailable:
-                    Text(compact ? "한도 조회 불가" : "한도 조회 불가\n공식 조회 인터페이스 없음")
+                    Text("한도 조회 불가")
                         .font(.caption2).foregroundStyle(.secondary)
                 case .loading:
                     Text("조회 중").font(.caption2).foregroundStyle(.secondary)
                 default:
                     if provider.fetchedAt == nil {
                         Text("값 없음").font(.caption2).foregroundStyle(.secondary)
+                    } else if compact {
+                        compactLine(provider, dimmed: state != .fresh)
                     } else {
-                        let kinds: [WindowKind] = compact ? [.session, .weekly].filter { provider.window($0) != nil } : [.session, .weekly]
-                        ForEach(kinds, id: \.self) { kind in
+                        ForEach([WindowKind.session, .weekly], id: \.self) { kind in
                             row(kind, provider.window(kind), dimmed: state != .fresh)
                         }
                         if provider.limitReached {
@@ -160,6 +164,20 @@ struct ProviderColumn: View {
             }
         }()
         return Text(Display.stateLabel(state)).font(.system(size: 8, weight: .semibold)).foregroundStyle(color).lineLimit(1)
+    }
+
+    /// Small widget: remaining percentages on one line. A window whose reset time passed is marked, not hidden.
+    private func compactLine(_ provider: ProviderSnapshot, dimmed: Bool) -> some View {
+        let parts = [WindowKind.session, .weekly].compactMap { kind -> String? in
+            guard let w = provider.window(kind) else { return nil }
+            let mark = Display.resetPassed(w, now: entry.date) ? "?" : ""
+            return "\(kind == .session ? "세션" : "주간") \(Display.percent(w.remainingPercent.rounded()))\(mark)"
+        }
+        return Text(parts.isEmpty ? "응답에 한도 없음" : "남음 " + parts.joined(separator: " · "))
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(provider.limitReached ? .red : .primary)
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .opacity(dimmed ? 0.6 : 1)
     }
 
     @ViewBuilder private func row(_ kind: WindowKind, _ window: LimitWindow?, dimmed: Bool) -> some View {

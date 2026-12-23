@@ -48,27 +48,28 @@ final class AppModel: ObservableObject {
         claudeBridge = state
         guard let previous = snapshot, let old = previous.provider(.claude) else { return }
         var next = previous
-        let auth = FetchResult.unavailable(reason: old.queryable ? ClaudeProvider.noInterface : (old.unavailableReason ?? ClaudeProvider.noInterface), plan: old.plan)
-        let claude = ClaudeProvider.snapshot(auth: Self.normalized(auth), bridge: state, now: date)
+        let claude = Self.claude(from: old, bridge: state, now: date)
         next.providers = next.providers.map { $0.provider == .claude ? claude : $0 }
         next.generatedAt = date
         publish(next, previous: previous)
     }
 
-    /// Bridge-related reasons are recomputed from bridge state; only login problems carry over.
-    private static func normalized(_ auth: FetchResult) -> FetchResult {
-        guard case let .unavailable(reason, plan) = auth else { return auth }
-        let carried = reason == ClaudeProvider.bridgeWithoutLimits ? ClaudeProvider.noInterface : reason
-        return .unavailable(reason: carried, plan: plan)
+    /// Login state and plan come from the last poll; limits come from the bridge.
+    /// Bridge-related reasons are recomputed from bridge state, so only login problems carry over.
+    private static func claude(from polled: ProviderSnapshot, bridge: ClaudeBridgeState, now: Date) -> ProviderSnapshot {
+        var reason = polled.queryable ? ClaudeProvider.noInterface : (polled.unavailableReason ?? ClaudeProvider.noInterface)
+        if reason == ClaudeProvider.bridgeWithoutLimits { reason = ClaudeProvider.noInterface }
+        return ClaudeProvider.snapshot(auth: .unavailable(reason: reason, plan: polled.plan), bridge: bridge, now: now)
     }
 
     private func finish(_ next: UsageSnapshot, previous: UsageSnapshot?) {
         isRefreshing = false
         var next = next
-        // A bridge post may have landed while this poll was running; never overwrite it with older data.
-        if let live = snapshot?.provider(.claude), let polled = next.provider(.claude),
-           (live.fetchedAt ?? .distantPast) > (polled.fetchedAt ?? .distantPast) {
-            next.providers = next.providers.map { $0.provider == .claude ? live : $0 }
+        // The poll captured bridge state when it started. Rebuild Claude from the state held now,
+        // so a post that landed during the poll (or before the first poll finished) is not dropped.
+        if let bridge = claudeBridge, let polled = next.provider(.claude) {
+            let claude = Self.claude(from: polled, bridge: bridge, now: Date())
+            next.providers = next.providers.map { $0.provider == .claude ? claude : $0 }
         }
         publish(next, previous: previous)
     }
@@ -77,13 +78,30 @@ final class AppModel: ObservableObject {
         snapshot = next
         now = Date()
         if let data = try? UsageSnapshot.encoder().encode(next) { server.update(data) }
-        // Ask WidgetKit to reload when shown values changed, otherwise at most every 15 minutes.
-        // This is a request: macOS decides when the widget actually redraws.
+        // Ask WidgetKit to reload when shown values changed, otherwise every 15 minutes.
+        // This is a request: macOS decides when the widget actually redraws, and requests made in
+        // quick succession were observed to be dropped. So requests are spaced out, and a change
+        // that lands inside the gap is sent once the gap ends instead of being lost.
         let changed = previous.map { Self.visible($0) != Self.visible(next) } ?? true
-        if changed || now.timeIntervalSince(lastWidgetReload) > 15 * 60 {
-            lastWidgetReload = now
-            WidgetCenter.shared.reloadTimelines(ofKind: SharedConfig.widgetKind)
+        guard changed || now.timeIntervalSince(lastWidgetReload) > 15 * 60 else { return }
+        let wait = Self.minReloadGap - now.timeIntervalSince(lastWidgetReload)
+        if wait <= 0 {
+            requestWidgetReload()
+        } else if pendingReload == nil {
+            pendingReload = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
+                Task { @MainActor in self?.requestWidgetReload() }
+            }
         }
+    }
+
+    private static let minReloadGap: TimeInterval = 120
+    private var pendingReload: Timer?
+
+    private func requestWidgetReload() {
+        pendingReload?.invalidate()
+        pendingReload = nil
+        lastWidgetReload = Date()
+        WidgetCenter.shared.reloadTimelines(ofKind: SharedConfig.widgetKind)
     }
 
     private static func visible(_ s: UsageSnapshot) -> [ProviderSnapshot] {

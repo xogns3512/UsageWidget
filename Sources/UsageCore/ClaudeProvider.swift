@@ -20,10 +20,42 @@ public struct ClaudeBridgeState: Equatable, Sendable {
         var next = previous ?? ClaudeBridgeState(lastContact: now)
         next.lastContact = now
         if let windows = parsed {
-            next.windows = windows
-            next.dataAt = now
+            let (merged, accepted) = merge(current: next.windows, incoming: windows)
+            next.windows = merged
+            // A post that only repeats older numbers does not count as a refresh.
+            if accepted { next.dataAt = now }
         }
         return next
+    }
+
+    /// Several Claude Code sessions post independently, each with the numbers from its own last API
+    /// response, so an idle session can deliver older values after a busy one. Per window, a post is
+    /// accepted only if it is not older than what is held: a later reset time means a newer window,
+    /// and within the same window usage never goes down.
+    static func merge(current: [LimitWindow], incoming: [LimitWindow]) -> (windows: [LimitWindow], accepted: Bool) {
+        var accepted = false
+        var result: [LimitWindow] = []
+        for kind in [WindowKind.session, .weekly] {
+            let old = current.first { $0.kind == kind }
+            guard let new = incoming.first(where: { $0.kind == kind }) else {
+                if let old { result.append(old) }
+                continue
+            }
+            guard let old else {
+                result.append(new)
+                accepted = true
+                continue
+            }
+            let newer: Bool
+            if let a = new.resetsAt, let b = old.resetsAt, abs(a.timeIntervalSince(b)) > 60 {
+                newer = a > b
+            } else {
+                newer = new.usedPercent >= old.usedPercent
+            }
+            result.append(newer ? new : old)
+            accepted = accepted || newer
+        }
+        return (result, accepted)
     }
 }
 
@@ -98,13 +130,28 @@ public enum ClaudeProvider {
     }
 }
 
+extension UsageSnapshot {
+    /// Right after the menu bar app restarts it has no Claude values until a Claude Code session
+    /// posts again. A reader that still holds earlier Claude values keeps them for that gap,
+    /// with their original timestamp, so they show as stale once old enough.
+    public func keepingEarlierClaudeValues(from earlier: UsageSnapshot?) -> UsageSnapshot {
+        guard let now = provider(.claude), !now.queryable, now.unavailableReason == ClaudeProvider.noInterface,
+              let kept = earlier?.provider(.claude), kept.queryable, kept.fetchedAt != nil else { return self }
+        var copy = self
+        copy.providers = providers.map { $0.provider == .claude ? kept : $0 }
+        return copy
+    }
+}
+
 public enum UsageFetcher {
-    /// Fetches both providers once and folds the results into the previous snapshot.
+    /// Fetches every provider once and folds the results into the previous snapshot.
     public static func refresh(previous: UsageSnapshot?, claudeBridge: ClaudeBridgeState? = nil,
                                now: @Sendable () -> Date = { Date() }) -> UsageSnapshot {
         let codex = SnapshotReducer.apply(CodexProvider.fetch(), to: previous?.provider(.codex), provider: .codex,
                                           source: CodexProvider.source, now: now())
         let claude = ClaudeProvider.snapshot(auth: ClaudeProvider.fetch(), bridge: claudeBridge, now: now())
-        return UsageSnapshot(generatedAt: now(), providers: [codex, claude])
+        let gemini = SnapshotReducer.apply(GeminiProvider.fetch(), to: previous?.provider(.gemini), provider: .gemini,
+                                           source: GeminiProvider.source, now: now())
+        return UsageSnapshot(generatedAt: now(), providers: [codex, claude, gemini])
     }
 }

@@ -10,7 +10,9 @@ payload=$(printf '%s' "$input" | /usr/bin/jq -c '{rate_limits: (.rate_limits // 
 (printf '%s' "$payload" | /usr/bin/curl -s -m 1 -o /dev/null -X POST -H 'Content-Type: application/json' \
     --data-binary @- http://127.0.0.1:47613/claude-statusline >/dev/null 2>&1 &)
 
-printf '%s' "$payload" | /usr/bin/jq -r '
-  [ (.rate_limits.five_hour.used_percentage // empty | "5h \(. | round)%"),
+# Status line text: model name and limits. The model name is only printed here, never forwarded.
+printf '%s' "$input" | /usr/bin/jq -r '
+  [ (.model.display_name // empty),
+    (.rate_limits.five_hour.used_percentage // empty | "5h \(. | round)%"),
     (.rate_limits.seven_day.used_percentage // empty | "7d \(. | round)%") ] | join(" · ")' 2>/dev/null
 exit 0
