@@ -7,6 +7,8 @@ Codex, Claude, Gemini의 **구독 사용량 한도**를 한눈에 보는 macOS �
 - 공식 CLI가 제공하는 읽기 전용 인터페이스만 사용. 토큰·쿠키·키체인을 읽지 않고, 외부 서버로 아무것도 보내지 않음
 - Xcode 없이 Command Line Tools만으로 빌드, 외부 의존성 없음
 
+별도로 **이 Mac 사용 현황** 위젯(CPU·GPU·메모리·디스크·배터리·발열)도 들어 있습니다.
+
 여기서 다루는 값은 구독 플랜의 사용 한도입니다. API 과금이나 크레딧 잔액과는 별개이며 표시하지 않습니다.
 
 ## 요구 사항
@@ -24,10 +26,11 @@ Codex, Claude, Gemini의 **구독 사용량 한도**를 한눈에 보는 macOS �
 
 ```sh
 ./scripts/build-app.sh          # build/UsageWidget.app 생성 (ad-hoc 서명)
-open build/UsageWidget.app      # 메뉴 막대에 게이지 아이콘이 나타남
+open build/UsageWidget.app      # 메뉴 막대에 아이콘 두 개가 나타남
 ```
 
-메뉴 막대 아이콘을 누르면 패널이 열립니다. Codex와 Gemini 값은 바로 표시됩니다.
+메뉴 막대에는 항목이 두 개 생깁니다. 게이지 아이콘은 구독 한도 패널, 칩 아이콘(현재 CPU %)은 이 Mac 사용 현황 패널입니다.
+구독 한도 패널에서 Codex와 Gemini 값은 바로 표시됩니다.
 Claude 값을 보려면 아래 [Claude 연동](#claude-연동-선택)을 한 번 설정해야 합니다.
 
 ### 위젯 추가
@@ -60,6 +63,24 @@ Claude Code는 구독 한도를 대화형 세션의 [status line](https://code.c
 - Claude Code 하단 상태 줄에 `모델명 · 5h 13% · 7d 2%` 형태로 현재 모델과 사용률을 출력합니다. (5h = 5시간 세션 한도, 7d = 주간 한도)
 
 이미 다른 status line을 쓰고 있다면 덮어쓰게 되므로, 기존 스크립트 안에서 이 스크립트의 전달 부분만 호출하도록 합치세요.
+
+## 이 Mac 사용 현황 위젯
+
+위젯 편집 화면에서 **이 Mac 사용 현황**을 추가합니다. 메뉴 막대의 칩 아이콘 패널에도 같은 항목이 나옵니다.
+
+| 항목 | 읽는 방법 | 비고 |
+|---|---|---|
+| CPU | Mach `host_processor_info` 누적 시간의 차이 | 전체 코어 기준 0–100% |
+| GPU | 그래픽 드라이버가 IORegistry에 게시하는 `Device Utilization %` | 드라이버가 게시하지 않으면 "읽을 수 없음" |
+| 메모리 | Mach `host_statistics64` | 활성 상태 보기와 같은 방식: 앱 메모리 + 와이어드 + 압축 |
+| 디스크 | 시작 볼륨의 여유 공간 | 정리 가능한 공간을 여유로 포함 |
+| 배터리 | IOKit 전원 정보 | 배터리가 없는 Mac에서는 표시 안 함 |
+| 발열 | `ProcessInfo.thermalState` | 온도(℃)가 아니라 시스템이 알려 주는 단계 |
+
+- 메뉴 막대 패널은 2초마다 측정한 순간값을 보여 줍니다.
+- 위젯은 실시간이 아닙니다. 5분 간격으로 갱신을 요청하지만 시점은 macOS가 정하므로, CPU·GPU는 순간값 대신
+  **최근 60초 평균**을 측정 시각과 함께 표시합니다. 10분 넘게 갱신되지 않으면 "오래됨"으로 표시됩니다.
+- 측정값은 저장하지 않습니다. 메뉴 막대 앱이 꺼져 있으면 위젯은 숫자 대신 "메뉴 막대 앱 미실행"을 표시합니다.
 
 ## 데이터 출처
 
@@ -133,6 +154,7 @@ loopback 포트로 제공하고, 위젯은 그것만 읽습니다. 앱 그룹이
 ```sh
 swift run usage-selftest    # 단위 테스트
 swift run usage-probe       # 실제 조회 결과 출력 (JSON은 stdout, 요약은 stderr)
+swift run usage-probe --system   # 이 Mac의 측정값 1회 출력
 swift build                 # 전체 빌드
 ```
 
@@ -178,7 +200,7 @@ CLI 위치를 직접 지정하려면 `USAGEWIDGET_CODEX_PATH`, `USAGEWIDGET_CLAU
 
 ## 제거
 
-1. 메뉴 막대 패널에서 **종료**
+1. 메뉴 막대 패널(둘 중 아무 쪽)에서 **종료**
 2. 바탕화면에서 위젯 제거
 3. `~/.claude/settings.json`에서 `statusLine` 항목 삭제
 4. 저장소 폴더 삭제

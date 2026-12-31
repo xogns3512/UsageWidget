@@ -11,6 +11,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var now = Date()
 
     let server = SnapshotServer()
+    /// Separate object so its 2-second updates redraw only the panel's system section.
+    let system = SystemModel()
     private var pollTimer: Timer?
     private var clockTimer: Timer?
     private var lastWidgetReload = Date.distantPast
@@ -20,6 +22,7 @@ final class AppModel: ObservableObject {
         server.onBridgePost = { [weak self] payload in
             Task { @MainActor in self?.receiveBridge(payload) }
         }
+        system.server = server
         server.start()
         refresh()
         pollTimer = Timer.scheduledTimer(withTimeInterval: SharedConfig.pollInterval, repeats: true) { [weak self] _ in

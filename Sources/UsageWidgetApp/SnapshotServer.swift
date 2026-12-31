@@ -36,6 +36,13 @@ final class SnapshotServer: @unchecked Sendable {
         queue.async { self.body = data }
     }
 
+    private var systemBody = Data("null".utf8)
+    private var systemWidgetFetchedAt: Date?
+
+    func updateSystem(_ data: Data) {
+        queue.async { self.systemBody = data }
+    }
+
     /// Called with the body of `POST /claude-statusline` (from scripts/claude-statusline.sh).
     var onBridgePost: (@Sendable (Data) -> Void)?
 
@@ -68,7 +75,12 @@ final class SnapshotServer: @unchecked Sendable {
                 self.respond(connection, status: "204 No Content", body: Data())
             } else if requestLine.hasPrefix("GET /widget-status") {
                 let at = self.widgetFetchedAt.map { String($0.timeIntervalSince1970) } ?? "null"
-                self.respond(connection, status: "200 OK", body: Data("{\"lastWidgetFetch\":\(at)}".utf8))
+                let systemAt = self.systemWidgetFetchedAt.map { String($0.timeIntervalSince1970) } ?? "null"
+                self.respond(connection, status: "200 OK",
+                             body: Data("{\"lastWidgetFetch\":\(at),\"lastSystemWidgetFetch\":\(systemAt)}".utf8))
+            } else if requestLine.hasPrefix("GET /system.json") {
+                if head.contains("UsageWidgetExtension") { self.systemWidgetFetchedAt = Date() }
+                self.respond(connection, status: "200 OK", body: self.systemBody)
             } else if requestLine.hasPrefix("GET ") {
                 if head.contains("UsageWidgetExtension") { self.widgetFetchedAt = Date() }
                 self.respond(connection, status: "200 OK", body: self.body)

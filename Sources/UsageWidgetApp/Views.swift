@@ -15,6 +15,45 @@ struct UsageWidgetApp: App {
             }
         }
         .menuBarExtraStyle(.window)
+
+        // Separate menu bar item for this Mac's resource usage.
+        MenuBarExtra {
+            SystemPanelView(system: model.system)
+        } label: {
+            SystemMenuLabel(system: model.system)
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+/// Menu bar text for the system item: current CPU usage, refreshed with each sample.
+struct SystemMenuLabel: View {
+    @ObservedObject var system: SystemModel
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "cpu")
+            if let cpu = system.snapshot?.cpuPercent { Text("\(Int(cpu.rounded()))%") }
+        }
+    }
+}
+
+struct SystemPanelView: View {
+    let system: SystemModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SystemSection(system: system)
+            Divider()
+            Text("약 \(Int(SharedConfig.systemSampleInterval))초마다 측정한 순간값입니다. 데스크톱 위젯은 macOS가 허용하는 시점에만 갱신되며 CPU·GPU는 최근 1분 평균을 표시합니다.")
+                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("종료") { NSApplication.shared.terminate(nil) }.controlSize(.small)
+            }
+        }
+        .padding(14)
+        .frame(width: 340)
     }
 }
 
@@ -189,5 +228,53 @@ struct WindowRow: View {
             }
         }
         .opacity(dimmed ? 0.6 : 1)
+    }
+}
+
+/// Live readings of this Mac, refreshed every couple of seconds while the panel is open.
+struct SystemSection: View {
+    @ObservedObject var system: SystemModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("이 Mac 사용 현황").font(.headline)
+                Spacer()
+                if let s = system.snapshot {
+                    Text("발열 \(s.thermal.label)").font(.caption2)
+                        .foregroundStyle(s.thermal == .nominal ? Color.secondary : Color.orange)
+                }
+            }
+            if let s = system.snapshot {
+                meter("CPU", s.cpuPercent, detail: "\(s.coreCount)코어")
+                meter("GPU", s.gpuPercent, detail: nil)
+                meter("메모리", s.memoryPercent,
+                      detail: s.memoryUsed.map { "\(SystemMath.bytes($0)) / \(SystemMath.bytes(s.memoryTotal))" })
+                meter("디스크", s.diskUsedPercent,
+                      detail: s.diskAvailable.map { "여유 \(SystemMath.bytes(UInt64(max(0, $0))))" })
+                if let battery = s.batteryPercent {
+                    meter("배터리", Double(battery), detail: s.batteryCharging == true ? "충전 중" : nil, warnHigh: false)
+                }
+            } else {
+                Text("측정 중…").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func meter(_ title: String, _ value: Double?, detail: String?, warnHigh: Bool = true) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(.caption.weight(.medium)).frame(width: 44, alignment: .leading)
+            if let value {
+                ProgressView(value: min(100, max(0, value)), total: 100)
+                    .tint(!warnHigh ? (value <= 20 ? .red : .accentColor) : value >= 90 ? .red : value >= 70 ? .orange : .accentColor)
+                Text("\(Int(value.rounded()))%").font(.caption.monospacedDigit()).frame(width: 36, alignment: .trailing)
+            } else {
+                Text("읽을 수 없음").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+            }
+            if let detail {
+                Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1).frame(width: 96, alignment: .trailing)
+            }
+        }
     }
 }

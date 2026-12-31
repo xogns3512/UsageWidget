@@ -166,6 +166,53 @@ func readerKeepsClaudeValuesAcrossAppRestart() {
     expect(earlier.keepingEarlierClaudeValues(from: afterRestart) == earlier)
 }
 
+func systemMath() {
+    expect(CPUTicks.usage(from: CPUTicks(busy: 100, total: 1000), to: CPUTicks(busy: 150, total: 1200)) == 25)
+    expect(CPUTicks.usage(from: CPUTicks(busy: 0, total: 0), to: CPUTicks(busy: 500, total: 500)) == 100)
+    // No elapsed time, or counters that went backwards, give no reading rather than 0%.
+    expect(CPUTicks.usage(from: CPUTicks(busy: 1, total: 10), to: CPUTicks(busy: 1, total: 10)) == nil)
+    expect(CPUTicks.usage(from: CPUTicks(busy: 9, total: 10), to: CPUTicks(busy: 1, total: 20)) == nil)
+
+    var avg = RollingAverage(window: 60)
+    expect(avg.average == nil && avg.covered == 0)
+    avg.add(10, at: t0)
+    avg.add(30, at: t0.addingTimeInterval(30))
+    expect(avg.average == 20 && avg.covered == 30)
+    avg.add(50, at: t0.addingTimeInterval(70))          // the t0 sample is now older than the window
+    expect(avg.average == 40 && avg.covered == 40)
+
+    expect(SystemMath.memoryUsedPages(internalPages: 100, purgeable: 10, wired: 20, compressor: 5) == 115)
+    expect(SystemMath.memoryUsedPages(internalPages: 5, purgeable: 10, wired: 20, compressor: 5) == 25)
+    expect(SystemMath.bytes(17_179_869_184) == "16.0GB")
+    expect(SystemMath.bytes(536_870_912) == "512MB")
+    expect(SystemMath.bytes(536_870_912_000) == "500GB")
+}
+
+func systemSnapshotDerivedValuesAndRoundTrip() throws {
+    var s = SystemSnapshot(sampledAt: t0, averageSeconds: 60, cpuPercent: 12.5, cpuAverage: 20, coreCount: 8,
+                           gpuPercent: nil, gpuAverage: nil, memoryUsed: 8, memoryTotal: 16,
+                           diskAvailable: 25, diskTotal: 100, batteryPercent: nil, batteryCharging: nil, thermal: .fair)
+    expect(s.memoryPercent == 50 && s.diskUsedPercent == 75)
+    let decoded = try UsageSnapshot.decoder().decode(SystemSnapshot.self, from: UsageSnapshot.encoder().encode(s))
+    expect(decoded == s && decoded.gpuPercent == nil)
+    s.memoryUsed = nil
+    s.diskAvailable = nil
+    expect(s.memoryPercent == nil && s.diskUsedPercent == nil)
+    expect(ThermalLevel(.serious) == .serious && ThermalLevel.nominal.label == "정상")
+}
+
+func liveSystemSampleIsPlausible() {
+    let sampler = SystemSampler()
+    Thread.sleep(forTimeInterval: 0.3)
+    let s = sampler.sample()
+    expect(s.coreCount > 0 && s.memoryTotal > 0)
+    if let cpu = s.cpuPercent { expect((0...100).contains(cpu)) } else { fail("CPU could not be read on this Mac") }
+    if let used = s.memoryUsed { expect(used > 0 && used <= s.memoryTotal) } else { fail("memory could not be read") }
+    if let gpu = s.gpuPercent { expect((0...100).contains(gpu)) }
+    if let free = s.diskAvailable, let total = s.diskTotal { expect(free >= 0 && free <= total) }
+    if let battery = s.batteryPercent { expect((0...100).contains(battery)) }
+}
+
 func geminiUsageParsing() {
     let ok = json(#"""
     {"status":"SUCCESS","response":"text","command":{"name":"usage","data":{"groups":[
@@ -282,6 +329,9 @@ struct SelfTest {
             ("staleSessionPostsDoNotOverwriteNewerValues", staleSessionPostsDoNotOverwriteNewerValues),
             ("readerKeepsClaudeValuesAcrossAppRestart", readerKeepsClaudeValuesAcrossAppRestart),
             ("geminiUsageParsing", geminiUsageParsing),
+            ("systemMath", systemMath),
+            ("systemSnapshotDerivedValuesAndRoundTrip", systemSnapshotDerivedValuesAndRoundTrip),
+            ("liveSystemSampleIsPlausible", liveSystemSampleIsPlausible),
             ("windowClassification", windowClassification),
             ("reducerKeepsLastGoodValuesOnFailure", reducerKeepsLastGoodValuesOnFailure),
             ("displayStates", displayStates),

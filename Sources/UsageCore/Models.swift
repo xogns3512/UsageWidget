@@ -143,4 +143,9 @@ public enum SharedConfig {
     /// Data older than this is flagged as stale.
     public static let staleAfter: TimeInterval = 10 * 60
     public static let widgetKind = "UsageLimitsWidget"
+    public static var systemURL: URL { URL(string: "http://127.0.0.1:\(port)/system.json")! }
+    public static let systemWidgetKind = "SystemStatsWidget"
+    public static let systemSampleInterval: TimeInterval = 2
+    /// System readings older than this are flagged as stale in the widget.
+    public static let systemStaleAfter: TimeInterval = 10 * 60
 }

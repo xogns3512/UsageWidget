@@ -18,6 +18,12 @@ cp Support/App-Info.plist "$APP/Contents/Info.plist"
 cp "$BIN/UsageWidgetExtension" "$APPEX/Contents/MacOS/"
 cp Support/Widget-Info.plist "$APPEX/Contents/Info.plist"
 
+# macOS caches each extension's widget list per bundle version. A fresh build number on every
+# build makes it re-read the list, so newly added widgets show up in the widget gallery.
+BUILD_NUMBER="$(date +%Y%m%d%H%M%S)"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APPEX/Contents/Info.plist"
+
 codesign --force --sign - --entitlements Support/Widget.entitlements "$APPEX"
 codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"
